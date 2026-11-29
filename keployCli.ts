@@ -5,10 +5,10 @@ import { spawn } from 'child_process';
 const GRAPHQL_ENDPOINT = '/query';
 const HOST = 'http://localhost:';
 
-let SERVER_PORT = 6789;
+const DEFAULT_SERVER_PORT = 6789;
 
-const setHttpClient = async () => {
-    const url = `${HOST}${SERVER_PORT}${GRAPHQL_ENDPOINT}`;
+const setHttpClient = async (port: number) => {
+    const url = `${HOST}${port}${GRAPHQL_ENDPOINT}`;
     return axios.create({
         baseURL: url,
         timeout: 30000,
@@ -36,7 +36,7 @@ interface RunOptions {
 const DEFAULT_RUN_OPTIONS: RunOptions = {
     delay: 5,
     debug: false,
-    port: 6789,
+    port: DEFAULT_SERVER_PORT,
     path: '.'
 };
 
@@ -44,20 +44,26 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 export const Test = async (appCmd: string, runOptions: RunOptions, callback: (err: Error | null, result?: boolean) => void) => {
     const options = { ...DEFAULT_RUN_OPTIONS, ...runOptions };
+    // An unset or 0 port means the default, as the Keploy server treats it.
+    const port = options.port === undefined || options.port === 0 ? DEFAULT_SERVER_PORT : options.port;
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+        callback(new Error('Keploy port must be an integer between 1 and 65535'), false);
+        return;
+    }
     // Start Keploy
-    RunKeployServer(appCmd, options.delay, options.debug, SERVER_PORT);
+    RunKeployServer(appCmd, options.delay, options.debug, port);
     await sleep(5000);
     let testResult = true;
     try {
-        const testSets = await FetchTestSets();
+        const testSets = await FetchTestSets(port);
         if (!testSets) {
             throw new Error('No test sets found. Are you in the right directory?');
         }
         for (const testSet of testSets) {
             let result = true;
-            const { appId, testRunId } = await StartHooks();
-            await RunTestSet(testRunId, testSet, appId);
-            await StartUserApplication(appId);
+            const { appId, testRunId } = await StartHooks(port);
+            await RunTestSet(testRunId, testSet, appId, port);
+            await StartUserApplication(appId, port);
 
             const reportPath = `${options.path}/keploy/reports/${testRunId}/${testSet}-report.yaml`;
 
@@ -68,7 +74,7 @@ export const Test = async (appCmd: string, runOptions: RunOptions, callback: (er
             console.log(`Test set: ${testSet} is running`);
 
             while (true) {
-                status = await FetchTestSetStatus(testRunId, testSet);
+                status = await FetchTestSetStatus(testRunId, testSet, port);
                 if (status === TestRunStatus.RUNNING) {
                 } else {
                     break;
@@ -84,20 +90,20 @@ export const Test = async (appCmd: string, runOptions: RunOptions, callback: (er
                 console.log(`Test set: ${testSet} passed`);
             }
             testResult = testResult && result;
-            await StopUserApplication(appId);
+            await StopUserApplication(appId, port);
         }
     } catch (error) {
         callback(error as Error, false);
     } finally {
-        await StopKeployServer();
+        await StopKeployServer(port);
         await sleep(3000)
         callback(null, testResult);
     }
 };
 
 
-const StartUserApplication = async (appId: string): Promise<void> => {
-    const client = await setHttpClient();
+const StartUserApplication = async (appId: string, port: number): Promise<void> => {
+    const client = await setHttpClient(port);
     const response = await client.post('', {
         query: `mutation StartApp { startApp(appId: ${appId}) }`
     });
@@ -107,8 +113,8 @@ const StartUserApplication = async (appId: string): Promise<void> => {
     }
 };
 
-const StartHooks = async (): Promise<{ appId: string, testRunId: string }> => {
-    const client = await setHttpClient();
+const StartHooks = async (port: number): Promise<{ appId: string, testRunId: string }> => {
+    const client = await setHttpClient(port);
     const response = await client.post('', {
         query: `mutation StartHooks { startHooks { appId testRunId } }`
     });
@@ -123,8 +129,8 @@ const StartHooks = async (): Promise<{ appId: string, testRunId: string }> => {
     }
 };
 
-const RunTestSet = async (testRunId: string, testSet: string, appId: string): Promise<void> => {
-    const client = await setHttpClient();
+const RunTestSet = async (testRunId: string, testSet: string, appId: string, port: number): Promise<void> => {
+    const client = await setHttpClient(port);
     const response = await client.post('', {
         query: `mutation RunTestSet { runTestSet(testSetId: "${testSet}", testRunId: "${testRunId}", appId: ${appId}) }`
     });
@@ -145,8 +151,8 @@ const CheckReportFile = async (reportPath: string, timeout: number): Promise<voi
     throw new Error(`Report file not created within ${timeout} seconds`);
 };
 
-const FetchTestSetStatus = async (testRunId: string, testSet: string): Promise<TestRunStatus | null> => {
-    const client = await setHttpClient();
+const FetchTestSetStatus = async (testRunId: string, testSet: string, port: number): Promise<TestRunStatus | null> => {
+    const client = await setHttpClient(port);
     const response = await client.post('', {
         query: `query GetTestSetStatus { testSetStatus(testRunId: "${testRunId}", testSetId: "${testSet}") { status } }`
     });
@@ -158,8 +164,8 @@ const FetchTestSetStatus = async (testRunId: string, testSet: string): Promise<T
     }
 };
 
-const StopUserApplication = async (appId: string): Promise<void> => {
-    const client = await setHttpClient();
+const StopUserApplication = async (appId: string, port: number): Promise<void> => {
+    const client = await setHttpClient(port);
     const response = await client.post('', {
         query: `mutation StopApp { stopApp(appId: ${appId}) }`
     });
@@ -169,8 +175,8 @@ const StopUserApplication = async (appId: string): Promise<void> => {
     }
 };
 
-const StopKeployServer = async (): Promise<void> => {
-    const client = await setHttpClient();
+const StopKeployServer = async (port: number): Promise<void> => {
+    const client = await setHttpClient(port);
     const response = await client.post('', {
         query: `mutation { stopHooks }`
     });
@@ -209,9 +215,9 @@ const RunKeployServer = (appCmd: string, delay: number, debug: boolean, port: nu
     });
 };
 
-const FetchTestSets = async (): Promise<string[] | null> => {
+const FetchTestSets = async (port: number): Promise<string[] | null> => {
     try {
-        const client = await setHttpClient();
+        const client = await setHttpClient(port);
         const response = await client.post('', {
             query: "{ testSets }"
         });
