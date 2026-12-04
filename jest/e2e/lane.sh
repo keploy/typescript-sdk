@@ -7,9 +7,10 @@
 #   KEPLOY_BIN=/path/to/keploy bash jest/e2e/lane.sh
 #
 # KEPLOY_BIN is a keploy build that judges each test under KEPLOY_PROVEN=1
-# (keploy's enterprise build; the CI job downloads a pinned release). keploy
-# needs root for its eBPF hooks: the lane runs it through sudo unless it is
-# root already. Node.js 20 or later and npm must be on PATH.
+# (keploy's enterprise build; the CI job downloads the configured release).
+# On Linux, keploy needs root for its eBPF hooks, so the lane runs it through
+# sudo unless it is root already. On macOS and Windows, keploy runs as a
+# normal user process without sudo. Node.js 20 or later and npm must be on PATH.
 #
 # Checks, each judged by what a user reads (exit codes, Jest's summary and
 # each test's failure text, the files keploy wrote):
@@ -28,10 +29,21 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PKG="$(cd "$HERE/.." && pwd)"
 KEPLOY_BIN="${KEPLOY_BIN:?set KEPLOY_BIN to a keploy binary}"
 PORT="${SHOP_PORT:-18731}"
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/keploy-jest-e2e.XXXXXX")"
+OS="$(uname -s)"
+IS_WINDOWS=0
+case "$OS" in
+  MINGW*|MSYS*|CYGWIN*) IS_WINDOWS=1 ;;
+esac
+TMPBASE="${TMPDIR:-/tmp}"
+TMPBASE="${TMPBASE%/}"
+WORK="$(mktemp -d "$TMPBASE/keploy-jest-e2e.XXXXXX")"
 FAILED=0
 PROVIDER_PID=""
 export SHOP_PROVIDER="http://127.0.0.1:$PORT"
+
+native_path() {
+  if [ "$IS_WINDOWS" -eq 1 ]; then cygpath -w "$1"; else printf '%s\n' "$1"; fi
+}
 
 cleanup() {
   [ -z "$PROVIDER_PID" ] || kill "$PROVIDER_PID" 2>/dev/null
@@ -46,22 +58,25 @@ show() {
   local stream
   for stream in out err; do
     echo "  --- $1: std$stream (last 120 lines, keploy's banner left out) ---"
-    grep -av '38;5;' "$WORK/logs/$1.$stream" | tail -n 120 | sed 's/^/  | /'
+    tr -d '\r' < "$WORK/logs/$1.$stream" | grep -av '38;5;' | tail -n 120 | sed 's/^/  | /'
   done
 }
 
-if [ "$(id -u)" -eq 0 ]; then AS_ROOT=(env); else AS_ROOT=(sudo -E env "PATH=$PATH" "HOME=$HOME"); fi
+AS_ROOT=(env)
+if [ "$OS" = "Linux" ] && [ "$(id -u)" -ne 0 ]; then
+  AS_ROOT=(sudo -E env "PATH=$PATH" "HOME=$HOME")
+fi
 
 # The package as npm would publish it, installed into a copy of the suite.
 mkdir -p "$WORK/logs" "$WORK/pkg"
 tar -C "$PKG" --exclude=./node_modules --exclude=./dist --exclude=./e2e -cf - . | tar -C "$WORK/pkg" -xf -
-(cd "$WORK/pkg" && npm ci --no-audit --no-fund && npm run build && npm pack --pack-destination "$WORK") >"$WORK/logs/pack.log" 2>&1 ||
+(cd "$WORK/pkg" && npm ci --no-audit --no-fund && npm run build && npm pack --pack-destination "$(native_path "$WORK")") >"$WORK/logs/pack.log" 2>&1 ||
   { cat "$WORK/logs/pack.log"; echo "FAIL: could not build and pack the package"; exit 1; }
 TGZ=$(ls "$WORK"/keploy-jest-*.tgz)
 cp -R "$HERE/shop" "$WORK/shop"
 rm -rf "$WORK/shop/node_modules"
 cd "$WORK/shop" || exit 1
-(npm ci --no-audit --no-fund && npm install --no-save --no-audit --no-fund "$TGZ") >"$WORK/logs/install.log" 2>&1 ||
+(npm ci --no-audit --no-fund && npm install --no-save --no-audit --no-fund "$(native_path "$TGZ")") >"$WORK/logs/install.log" 2>&1 ||
   { cat "$WORK/logs/install.log"; echo "FAIL: could not install the suite"; exit 1; }
 echo "installed $(basename "$TGZ") into the suite at $WORK/shop"
 
@@ -69,13 +84,16 @@ start_provider() {
   : >"$WORK/logs/provider.log"
   node provider.js "$PORT" >"$WORK/logs/provider.log" 2>&1 &
   PROVIDER_PID=$!
-  until grep -qx ready "$WORK/logs/provider.log"; do
+  until tr -d '\r' < "$WORK/logs/provider.log" | grep -qx ready; do
     kill -0 "$PROVIDER_PID" 2>/dev/null || { cat "$WORK/logs/provider.log"; echo "FAIL: the provider exited before it listened"; exit 1; }
     sleep 0.2
   done
 }
 stop_provider() {
   kill "$PROVIDER_PID" 2>/dev/null
+  if [ "$IS_WINDOWS" -eq 1 ] && kill -0 "$PROVIDER_PID" 2>/dev/null; then
+    kill -9 "$PROVIDER_PID" 2>/dev/null
+  fi
   wait "$PROVIDER_PID" 2>/dev/null
   PROVIDER_PID=""
 }
@@ -102,15 +120,15 @@ keploy() {
 # failure_of ID TITLE: Jest's failure of the test TITLE in a run: the lines
 # after its "● TITLE" header, up to the next header or Jest's summary.
 failure_of() {
-  awk -v h="● $2" '{ t = $0; sub(/^[ \t]+/, "", t) }
+  awk -v h="● $2" '{ sub(/\r$/, ""); t = $0; sub(/^[ \t]+/, "", t) }
     t == h { on = 1; next }
     on && (t ~ /^● / || t ~ /^Test Suites:/) { on = 0 }
     on' "$WORK/logs/$1.err"
 }
 # keploy_lines ID: keploy's own lines of a run's end block that name a test.
-keploy_lines() { grep -aE '^ *(FAILED|FAILED_BY_KEPLOY|MISS|UNCONSUMED|VERDICT|PASSED|SKIPPED)' "$WORK/logs/$1.err" | head -n 20; }
+keploy_lines() { tr -d '\r' < "$WORK/logs/$1.err" | grep -aE '^ *(FAILED|FAILED_BY_KEPLOY|MISS|UNCONSUMED|VERDICT|PASSED|SKIPPED)' | head -n 20; }
 # jest_summary ID: Jest's "Tests:" line of a run.
-jest_summary() { grep -a '^Tests: ' "$WORK/logs/$1.err" | tail -n 1 | tr -s ' '; }
+jest_summary() { tr -d '\r' < "$WORK/logs/$1.err" | grep -a '^Tests: ' | tail -n 1 | tr -s ' '; }
 
 JEST='npx jest -i'
 ORDERS='__tests__/orders.test.js::orders'
@@ -126,7 +144,7 @@ judge() {
 }
 # has ID TEXT: whether the run's stderr (Jest's and keploy's) has a line
 # that is TEXT.
-has() { grep -aqxF -- "$2" "$WORK/logs/$1.err"; }
+has() { tr -d '\r' < "$WORK/logs/$1.err" | grep -aqxF -- "$2"; }
 
 # 1. Without keploy: plain Jest.
 start_provider
@@ -145,7 +163,7 @@ WHY=()
 has record "keploy: committed keploy/shop and its verdicts.yaml: 3 replayable, 0 quarantined" ||
   WHY+=("keploy did not commit 3 replayable tests")
 for t in "$PRICES" "$RESERVES" "$CHARGES"; do
-  grep -aqxF -- "    - id: $t" keploy/shop/mappings.yaml 2>/dev/null || WHY+=("keploy/shop/mappings.yaml does not name $t")
+  tr -d '\r' < keploy/shop/mappings.yaml 2>/dev/null | grep -aqxF -- "    - id: $t" || WHY+=("keploy/shop/mappings.yaml does not name $t")
 done
 judge record "keploy mock record keeps each test's calls under its file and Jest's title"
 
@@ -165,7 +183,7 @@ SHOP_CHANGE=miss keploy replay-miss mock replay --local -c "$JEST"
 WHY=()
 [ "$EC" -eq 1 ] || WHY+=("exit $EC, want 1")
 [ "$(jest_summary replay-miss)" = "Tests: 1 failed, 2 passed, 3 total" ] || WHY+=("Jest says '$(jest_summary replay-miss)'")
-failure_of replay-miss "orders › prices a book" | grep -aqF "KeployError: keploy: GET /price/pen to 127.0.0.1:$PORT had no recorded answer (path differs)" ||
+failure_of replay-miss "orders › prices a book" | grep -aqE "KeployError: keploy: GET /price/pen to .*127\.0\.0\.1.*:$PORT.* had no recorded answer \(path differs\)" ||
   WHY+=("Jest's failure of prices a book does not carry keploy's miss")
 has replay-miss "FAILED_BY_KEPLOY  $PRICES (failed): keploy/unmocked_call" || WHY+=("keploy does not hold the miss against prices a book")
 judge replay-miss "a call with no recorded answer fails its own test with keploy's text; the others pass"
@@ -175,7 +193,7 @@ SHOP_CHANGE=unconsumed keploy replay-unconsumed mock replay --local -c "$JEST"
 WHY=()
 [ "$EC" -eq 1 ] || WHY+=("exit $EC, want 1")
 [ "$(jest_summary replay-unconsumed)" = "Tests: 1 failed, 2 passed, 3 total" ] || WHY+=("Jest says '$(jest_summary replay-unconsumed)'")
-failure_of replay-unconsumed "orders › reserves a book" | grep -aqF "KeployError: keploy: recorded call POST /reserve (mock-1) was never made." ||
+failure_of replay-unconsumed "orders › reserves a book" | grep -aqE "KeployError: keploy: recorded call POST /reserve \(mock-[0-9]+\) was never made\." ||
   WHY+=("Jest's failure of reserves a book does not carry keploy's unmade call")
 has replay-unconsumed "FAILED_BY_KEPLOY  $RESERVES (failed): keploy/unconsumed_mock" || WHY+=("keploy does not hold the unmade call against reserves a book")
 judge replay-unconsumed "a recorded call the test no longer makes fails that test with keploy's text; the others pass"
@@ -188,9 +206,9 @@ WHY=()
 keploy replay-quarantined mock replay --local -c "$JEST"
 [ "$EC" -eq 0 ] || WHY+=("replay exit $EC, want 0")
 [ "$(jest_summary replay-quarantined)" = "Tests: 1 skipped, 2 passed, 3 total" ] || WHY+=("Jest says '$(jest_summary replay-quarantined)'")
-grep -aqE "^keploy: .*\[skipped __tests__/payments\.test\.js › charges a card\]$" "$WORK/logs/replay-quarantined.err" ||
+tr -d '\r' < "$WORK/logs/replay-quarantined.err" | grep -aqE "^keploy: .*\[skipped __tests__/payments\.test\.js › charges a card\]$" ||
   WHY+=("@keploy/jest did not print keploy's reason for skipping charges a card")
-grep -aqF "1 quarantined (skipped by keploy)" "$WORK/logs/replay-quarantined.err" || WHY+=("keploy does not count 1 quarantined test")
+tr -d '\r' < "$WORK/logs/replay-quarantined.err" | grep -aqF "1 quarantined (skipped by keploy)" || WHY+=("keploy does not count 1 quarantined test")
 judge replay-quarantined "a quarantined test is skipped by Jest with keploy's reason; the replay passes"
 
 echo

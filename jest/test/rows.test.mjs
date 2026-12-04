@@ -62,7 +62,7 @@ async function jest(files, { answer, env = {}, agent = true, args = [] } = {}) {
     const tests = {};
     const suites = {};
     for (const f of res.testResults) {
-      suites[path.relative(FIX, f.name)] = { status: f.status, message: f.message };
+      suites[path.relative(FIX, f.name).replace(/\\/g, '/')] = { status: f.status, message: f.message };
       for (const t of f.assertionResults) tests[t.fullName] = { status: t.status, failure: t.failureMessages.join('\n') };
     }
     return { journal: fs.readFileSync(journal, 'utf8').trim().split('\n').filter(Boolean), tests, suites, stderr, code, pid: child.pid };
@@ -242,7 +242,7 @@ test('a process a test starts is named a member (KEPLOY_TEST_PID is the claimer)
 test('the project folder is named by its real path: through a symlink to it, the claim and the file names are the same', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kj-link-'));
   const link = path.join(tmp, 'project');
-  fs.symlinkSync(FIX, link);
+  fs.symlinkSync(FIX, link, process.platform === 'win32' ? 'junction' : 'dir');
   try {
     const r = await jest(['second.test.js'], { env: { KEPLOY_MOCK_PROJECT: link } });
     assert.deepEqual(r.journal, [`claim . ${FIX}`, 'begin second.test.js::second file', 'body second file', 'end second.test.js::second file passed']);

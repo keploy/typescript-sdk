@@ -103,7 +103,7 @@ jobs:
           TARBALL: ${{ steps.pack.outputs.tarball }}
         run: |
           tar -tzf "$TARBALL" > "$RUNNER_TEMP/files.txt"
-          for f in dist/index.js dist/index.d.ts package.json README.md; do
+          for f in dist/index.js dist/index.d.ts package.json README.md LICENSE; do
             grep -qx "package/$f" "$RUNNER_TEMP/files.txt" || { echo "::error::the package would ship without $f"; exit 1; }
           done
       - name: Licenses
@@ -159,7 +159,7 @@ jobs:
           TARBALL: ${{ steps.pack.outputs.tarball }}
         run: |
           tar -tzf "$TARBALL" > "$RUNNER_TEMP/files.txt"
-          for f in dist/index.js dist/index.d.ts package.json README.md; do
+          for f in dist/index.js dist/index.d.ts package.json README.md LICENSE; do
             grep -qx "package/$f" "$RUNNER_TEMP/files.txt" || { echo "::error::the package would ship without $f"; exit 1; }
           done
       - name: Licenses

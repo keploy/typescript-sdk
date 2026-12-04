@@ -2,11 +2,17 @@
 
 Joins a Jest suite to keploy's Universal Mocker. `keploy mock record` records the calls each test's code makes; `keploy mock replay` answers them from the recording, so the suite runs without its dependencies. keploy judges every recorded test, and lists each test it cannot replay with a reason.
 
-This package tells keploy where each test begins and ends. Through it, keploy skips a test it set aside and fails a test whose calls changed. It speaks keploy's scope protocol v1, the same one go-sdk's `keploytest` and `@keploy/playwright` speak, and decides nothing itself.
+This package tells keploy where each test begins and ends. Through it, keploy skips a test it set aside and fails a test whose calls changed. It speaks keploy's scope protocol v1, the same one go-sdk's `keploytest`, `@keploy/playwright`, `keploy-pytest`, and `keploy-junit5` speak, and decides nothing itself.
 
 ## Use
 
-The package is not published yet: build and pack it from this folder, then install the tarball it writes:
+Install `@keploy/jest` from npm:
+
+```sh
+npm install --save-dev @keploy/jest
+```
+
+To test a local checkout from this folder instead, build and pack it, then install the tarball:
 
 ```sh
 # in this folder
@@ -15,7 +21,7 @@ npm ci && npm run build && npm pack          # writes keploy-jest-0.1.0.tgz
 npm install --save-dev /path/to/keploy-jest-0.1.0.tgz
 ```
 
-It needs Node.js 20 or later and Jest 29 or later with jest-circus, Jest's default test runner. Under another `testRunner` (`jest-jasmine2`), every test file fails with keploy's reason before any test runs: only jest-circus tells a test environment where each test starts and ends. Its rows run on Node.js 20, 22 and 24, each with Jest 29 and Jest 30. Its e2e lane (`e2e/lane.sh`) installs the packed package into a small suite and runs it under keploy 3.8.106: recorded with its provider up, replayed with the provider stopped.
+It supports Linux, macOS, and Windows with Node.js 20 or later and Jest 29 or later with jest-circus, Jest's default test runner. Under another `testRunner` (`jest-jasmine2`), every test file fails with keploy's reason before any test runs: only jest-circus tells a test environment where each test starts and ends. Its unit test matrix runs on Linux (Node.js 20, 22, and 24, each with Jest 29 and Jest 30), macOS, and Windows. Its end-to-end lane (`e2e/lane.sh`) packs the package, installs it into a fresh Jest project, and runs it under keploy (`v3.10.1` or later) on Linux, macOS, and Windows: recorded with its provider up, replayed with the provider stopped.
 
 It is a Jest test environment. Set it in the Jest config:
 
@@ -43,14 +49,26 @@ mock:
   command: npx jest -i   # CI's test command
 ```
 
+On Windows, if `mock.command` includes backslashes (such as `.\node_modules\.bin\jest -i`), leave the value unquoted or wrap it in single quotes (`'.\node_modules\.bin\jest -i'`) so YAML does not treat backslashes as escape sequences.
+
 Run the suite under keploy with `KEPLOY_PROVEN=1` and in one process (`-i`, Jest's `--runInBand`). `--local` keeps the recording on disk, in `keploy/<name>/`:
+
+Linux / macOS (`bash` / `zsh`):
 
 ```sh
 KEPLOY_PROVEN=1 keploy mock record --local -c "npx jest -i"
 KEPLOY_PROVEN=1 keploy mock replay --local -c "npx jest -i"
 ```
 
-`keploy mock record` runs the command against the real dependencies, then replays it twice to judge each test before it keeps the recording. `keploy mock replay` answers every call from the recording.
+Windows (PowerShell):
+
+```powershell
+$env:KEPLOY_PROVEN = "1"
+keploy mock record --local -c "npx jest -i"
+keploy mock replay --local -c "npx jest -i"
+```
+
+`keploy mock record` runs the command against the real dependencies, then replays it twice to judge each test before it keeps the recording. `keploy mock replay` answers every call from the recording. On Linux and macOS, keploy freezes the clock for the test process; on Windows, non-Go test processes run on the real clock (keploy prints a notice once per run and marks the recording).
 
 `KEPLOY_PROVEN=1` is keploy's switch for its proven model. keploy speaks this package's wire, scope protocol v1 (the claim, begin and end), only under it. Without it, keploy answers the claim with a plain 404, and every test file fails with `keploy: this keploy agent answered 404 to POST /agent/instance, so this Jest process cannot claim keploy's run: ...`, which names the switch.
 
