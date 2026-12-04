@@ -183,7 +183,7 @@ SHOP_CHANGE=miss keploy replay-miss mock replay --local -c "$JEST"
 WHY=()
 [ "$EC" -eq 1 ] || WHY+=("exit $EC, want 1")
 [ "$(jest_summary replay-miss)" = "Tests: 1 failed, 2 passed, 3 total" ] || WHY+=("Jest says '$(jest_summary replay-miss)'")
-failure_of replay-miss "orders › prices a book" | grep -aqE "KeployError: keploy: GET /price/pen to .*127\.0\.0\.1.*:$PORT.* had no recorded answer \(path differs\)" ||
+failure_of replay-miss "orders › prices a book" | grep -aqE "KeployError: keploy: GET /price/pen to 127\.0\.0\.1:$PORT had no recorded answer \(path differs\)" ||
   WHY+=("Jest's failure of prices a book does not carry keploy's miss")
 has replay-miss "FAILED_BY_KEPLOY  $PRICES (failed): keploy/unmocked_call" || WHY+=("keploy does not hold the miss against prices a book")
 judge replay-miss "a call with no recorded answer fails its own test with keploy's text; the others pass"
@@ -193,7 +193,7 @@ SHOP_CHANGE=unconsumed keploy replay-unconsumed mock replay --local -c "$JEST"
 WHY=()
 [ "$EC" -eq 1 ] || WHY+=("exit $EC, want 1")
 [ "$(jest_summary replay-unconsumed)" = "Tests: 1 failed, 2 passed, 3 total" ] || WHY+=("Jest says '$(jest_summary replay-unconsumed)'")
-failure_of replay-unconsumed "orders › reserves a book" | grep -aqE "KeployError: keploy: recorded call POST /reserve \(mock-[0-9]+\) was never made\." ||
+failure_of replay-unconsumed "orders › reserves a book" | grep -aqE "KeployError: keploy: recorded call POST /reserve \(mock-1\) was never made\." ||
   WHY+=("Jest's failure of reserves a book does not carry keploy's unmade call")
 has replay-unconsumed "FAILED_BY_KEPLOY  $RESERVES (failed): keploy/unconsumed_mock" || WHY+=("keploy does not hold the unmade call against reserves a book")
 judge replay-unconsumed "a recorded call the test no longer makes fails that test with keploy's text; the others pass"
