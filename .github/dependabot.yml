@@ -1,0 +1,43 @@
+# Weekly, grouped Dependabot updates for the TypeScript SDK.
+# Grouping keeps the PR count bounded (at most four a week: Actions,
+# root package, jest, playwright) instead of one PR per pin. The
+# jest/e2e/shop fixture is deliberately not covered: it is a test
+# fixture, not a shipped dependency surface.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      actions:
+        patterns:
+          - "*"
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      npm-dependencies:
+        patterns:
+          - "*"
+  - package-ecosystem: npm
+    directory: /jest
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      jest-dependencies:
+        patterns:
+          - "*"
+  - package-ecosystem: npm
+    directory: /playwright
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      playwright-dependencies:
+        patterns:
+          - "*"
