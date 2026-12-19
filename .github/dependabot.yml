@@ -1,8 +1,10 @@
 # Weekly, grouped Dependabot updates for the TypeScript SDK.
-# Grouping keeps the PR count bounded (at most four a week: Actions,
-# root package, jest, playwright) instead of one PR per pin. The
-# jest/e2e/shop fixture is deliberately not covered: it is a test
-# fixture, not a shipped dependency surface.
+# Grouping keeps the version-update PR count bounded (at most four
+# a week: Actions, root package, jest, playwright) instead of one
+# PR per pin; security updates arrive separately as needed and are
+# not part of that bound. The jest/e2e/shop fixture is deliberately
+# not covered: it is a test fixture, not a shipped dependency
+# surface.
 version: 2
 updates:
   - package-ecosystem: github-actions
