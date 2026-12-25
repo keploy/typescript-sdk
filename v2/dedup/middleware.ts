@@ -60,7 +60,9 @@ function GetCoverage() {
         const executedLines = new Set<number>();
         const fileCoverage = coverageData;
         const statementMap = fileCoverage.statementMap;
-        const hitCounts = fileCoverage.s;
+        // A copy: the counts themselves are the app's, and nyc writes its
+        // report from them when the app exits.
+        const hitCounts: HitCounts = { ...fileCoverage.s };
         // console.log("hitcounts", hitCounts);
 
         if (count > 1) {
@@ -89,7 +91,8 @@ function GetCoverage() {
             executedLinebyEachTest[count - 1] = {};
         }
 
-        executedLinebyEachTest[count - 1][filename] = { ...hitCounts };
+        // The totals so far, for the next request to be counted from.
+        executedLinebyEachTest[count - 1][filename] = { ...fileCoverage.s };
 
         // console.log("Executed lines by file executedLinebyEachTest:", executedLinebyEachTest);
     }
